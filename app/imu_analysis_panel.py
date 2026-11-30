@@ -38,6 +38,11 @@ class FFTView(QWidget):
         for label, box in [('曲线', self.curve), ('转速点', self.point), ('传感器', self.sensor)]:
             row.addWidget(QLabel(label))
             row.addWidget(box, 1)
+        self.axis = QComboBox()
+        for text, key in [('全部轴', None), ('X', 'x'), ('Y', 'y'), ('Z', 'z'), ('模长', 'magnitude')]:
+            self.axis.addItem(text, key)
+        row.addWidget(self.axis)
+        self.axis.currentIndexChanged.connect(self.filter_axis)
         self.point.setToolTip('实测平均转速及其对应的转频：Hz = RPM ÷ 60。')
         self.calculate = button(row, '计算 FFT 和 Welch', calculate)
         self.status = QLabel()
@@ -81,6 +86,15 @@ class FFTView(QWidget):
         self.preview = CurvePreview(figures['fft'], min_plot_height=1050)
         self.plot_area.addWidget(self.preview)
         self.status.setText(message)
+        self.filter_axis()
+
+    def filter_axis(self):
+        if self.preview is not None:
+            axis = self.axis.currentData()
+            for plot in self.preview.figure.axes:
+                for line in plot.lines:
+                    line.set_visible(axis is None or line.get_label().lower() == axis)
+            self.preview.canvas.draw_idle()
 
 
 class AnalysisPanel(QWidget):
@@ -125,6 +139,9 @@ class AnalysisPanel(QWidget):
             str(last_dir(self.settings, 'analysis/openDir')), '日志 (*.bin *.ulg *.csv);;所有文件 (*)')
         if not names:
             return
+        self.append_files(names)
+
+    def append_files(self, names):
         paths = [p for p in dict.fromkeys(Path(n).resolve() for n in names) if p not in self.waveforms]
         if not paths:
             self.notice.emit('所选波形已载入，无需重复追加。', 4000)

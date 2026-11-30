@@ -25,8 +25,9 @@ def convert(source, output, *, summary=None):
     if magic != b'END2' or code >= len(OUTCOMES) or size != 16 + count * SAMPLE.size:
         raise ValueError('invalid trailer or record count; waveform is incomplete')
     source.seek(4)
-    writer = csv.writer(output)
-    writer.writerow(('source', 'point', 'phase', 'counted', 'timestamp_sample_us', 'x', 'y', 'z') + RPM_FIELDS)
+    writer = csv.writer(output) if output is not None else None
+    if writer:
+        writer.writerow(('source', 'point', 'phase', 'counted', 'timestamp_sample_us', 'x', 'y', 'z') + RPM_FIELDS)
     for _ in range(count):
         raw = source.read(SAMPLE.size)
         if raw[0] in (2, 3):
@@ -36,8 +37,9 @@ def convert(source, output, *, summary=None):
             source_name = ('main_rpm', 'tail_rpm')[motor - 2]
             if summary is not None:
                 summary.add_speed(point, source_name, n, (mean, lo, hi))
-            writer.writerow((source_name, point, 'point_summary', '', '', '', '', '',
-                             mean if n else '', lo if n else '', hi if n else '', n))
+            if writer:
+                writer.writerow((source_name, point, 'point_summary', '', '', '', '', '',
+                                 mean if n else '', lo if n else '', hi if n else '', n))
             continue
         sensor, point, phase, flags, timestamp, x, y, z = SAMPLE.unpack(raw)
         name = PHASES.get(phase)
@@ -47,8 +49,9 @@ def convert(source, output, *, summary=None):
             raise ValueError('invalid VIB2 sample fields')
         source_name = ('accel', 'gyro')[sensor]
         if summary is not None:
-            summary.add_sample(point, source_name, (x, y, z))
-        writer.writerow((source_name, point, name, int(bool(flags)), timestamp, x, y, z) + ('',) * len(RPM_FIELDS))
+            summary.add_sample(point, source_name, (x, y, z), timestamp)
+        if writer:
+            writer.writerow((source_name, point, name, int(bool(flags)), timestamp, x, y, z) + ('',) * len(RPM_FIELDS))
     return OUTCOMES[code], count
 
 

@@ -5,7 +5,7 @@ from shutil import rmtree
 from tempfile import mkdtemp
 
 from imu_point_stats import AXIS_PLOTS, METRICS
-from imu_schema import AXES, MOTORS, REFERENCE_POINTS, SWEEP_POINTS
+from imu_schema import AXES, MOTORS, REFERENCE_POINTS, SWEEP_POINTS, running_sweep
 from imu_workbench import analyze
 
 
@@ -68,7 +68,7 @@ def overlay(reports, folder, figures=None):
         for label, report in labeled:
             table = report / f'{motor}.csv'
             rpm_points, points = read_motor_points(table)
-            if label in summaries and any(rpm != 0 and p in SWEEP_POINTS for rpm, p in rpm_points):
+            if label in summaries and any(running_sweep(p, rpm) for rpm, p in rpm_points):
                 axis_datasets.append((label, summaries[label], rpm_points))
             sweep = [(rpm, level) for rpm, p, level in points if p in SWEEP_POINTS]
             if not any(rpm != 0 for rpm, _ in sweep):

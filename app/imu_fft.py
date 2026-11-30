@@ -14,6 +14,7 @@ class FFTCurve:
     label: str
     samples: Path
     points: list  # (point id, measured RPM or None, available sensors)
+    source: Path
 
 
 def fft_curves(waveforms):
@@ -36,11 +37,11 @@ def fft_curves(waveforms):
             rpms, _ = read_motor_points(report / f'{motor}.csv')
             points = [(p, rpm, sensors[p]) for rpm, p in rpms if p in sensors]
             if points:
-                curves.append(FFTCurve(f'{label} · {name}', samples, points))
+                curves.append(FFTCurve(f'{label} · {name}', samples, points, source))
                 covered.update(p for p, _, _ in points)
         missing = [(p, None, sensors[p]) for p in sorted(sensors.keys() - covered)]
         if missing:
-            curves.append(FFTCurve(f'{label} · 无转速记录', samples, missing))
+            curves.append(FFTCurve(f'{label} · 无转速记录', samples, missing, source))
     return curves
 
 
@@ -66,6 +67,24 @@ def welch_density(data, fs, length):
     return density
 
 
+def sampling_grid(timestamps):
+    n = len(timestamps)
+    if n < 4:
+        raise ValueError('该测点至少需要 4 个连续采样。')
+    try:
+        if min(timestamps) < 0:
+            raise ValueError('采样时间戳不能为负。')
+        t = np.asarray(timestamps, dtype=np.int64) - timestamps[0]
+    except OverflowError as exc:
+        raise ValueError('采样时间戳超出支持范围。') from exc
+    dt = np.diff(t)
+    if np.any(dt <= 0):
+        raise ValueError('该测点时间戳重复或未递增。')
+    if np.any(np.abs(dt / np.median(dt) - 1) > 0.2):
+        raise ValueError('该测点采样间隔不均匀或存在缺口，未计算 FFT。')
+    return t, (n - 1) * 1e6 / t[-1]
+
+
 def read_point_samples(path, point, sensor):
     timestamps, values = [], []
     with path.open(encoding='utf-8-sig', newline='') as stream:
@@ -73,21 +92,14 @@ def read_point_samples(path, point, sensor):
         if not {'point', 'source', 'timestamp_sample_us', *AXES} <= set(reader.fieldnames or ()):
             raise ValueError('FFT 需要含 timestamp_sample_us 和三轴原始采样的 CSV。')
         for row in reader:
-            if row['source'] == sensor and int(row['point']) == point:
-                try:
+            try:
+                if row['source'] == sensor and int(row['point']) == point:
                     timestamps.append(int(row['timestamp_sample_us']))
                     values.append([float(row[a]) for a in AXES])
-                except (ValueError, TypeError) as exc:
-                    raise ValueError(f'CSV 第 {reader.line_num} 行的时间戳或三轴采样无效。') from exc
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f'CSV 第 {reader.line_num} 行的测点、时间戳或三轴采样无效。') from exc
     n = len(values)
-    if n < 4:
-        raise ValueError('该测点至少需要 4 个连续采样。')
-    t = np.asarray(timestamps, dtype=np.int64) - timestamps[0]
-    dt = np.diff(t)
-    if np.any(dt <= 0):
-        raise ValueError('该测点时间戳重复或未递增。')
-    if np.any(np.abs(dt / np.median(dt) - 1) > 0.2):
-        raise ValueError('该测点采样间隔不均匀或存在缺口，未计算 FFT。')
+    t, fs = sampling_grid(timestamps)
     data = np.asarray(values)
     if not np.isfinite(data).all():
         raise ValueError('采样含非有限值，无法计算 FFT。')
@@ -96,16 +108,22 @@ def read_point_samples(path, point, sensor):
     # Correct small timing jitter before applying a periodic Hann window.
     grid = np.linspace(0, t[-1], n)
     data = np.column_stack([np.interp(grid, t, axis) for axis in data.T])
-    fs = (n - 1) * 1e6 / t[-1]
     return data, fs
 
 
-def amplitude_spectrum(data, fs):
+def fft_spectrum(data, fs):
+    """One-sided bins, unscaled complex DFT and window-corrected peak amplitudes."""
     n = len(data)
     window = np.hanning(n + 1)[:-1]
-    amplitudes = np.abs(np.fft.rfft((data - data.mean(axis=0)) * window[:, None], axis=0)) / window.sum()
+    coeffs = np.fft.rfft((data - data.mean(axis=0)) * window[:, None], axis=0)
+    amplitudes = np.abs(coeffs) / window.sum()
     amplitudes[1:(n + 1) // 2] *= 2  # DC and an even-length Nyquist bin have no negative partner.
-    return np.fft.rfftfreq(n, 1 / fs), amplitudes
+    return np.fft.rfftfreq(n, 1 / fs), coeffs, amplitudes
+
+
+def amplitude_spectrum(data, fs):
+    freq, _, amplitudes = fft_spectrum(data, fs)
+    return freq, amplitudes
 
 
 def plot_spectrum(ax, freq, values, title, ylabel):

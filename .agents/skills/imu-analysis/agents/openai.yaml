@@ -1,0 +1,4 @@
+interface:
+  display_name: "IMU 振动分析"
+  short_description: "检查产测日志，定位振动、分析频谱并联动工作台"
+  default_prompt: "使用 $imu-analysis 分析这份 IMU 日志，找出最大振动扫频测点、主轴与主频，并保留完整频谱。"

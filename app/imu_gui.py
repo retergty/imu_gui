@@ -293,13 +293,27 @@ class Window(QMainWindow):
 
 
 def main():
-    app = QApplication(sys.argv)
+    import argparse
+    parser = argparse.ArgumentParser(description='IMU 工作台；AI 桥仅支持本地分析展示。')
+    parser.add_argument('--ai-bridge', action='store_true', help='启用当前用户的本地分析接口')
+    parser.add_argument('--open', nargs='+', type=Path, metavar='FILE', help='启动后载入本地波形')
+    parser.add_argument('--smoke-test', action='store_true')
+    args, qt_args = parser.parse_known_args()
+    app = QApplication([sys.argv[0], *qt_args])
     apply_theme(app)
     window = Window()
+    if args.ai_bridge:
+        from imu_local_bridge import AnalysisBridge
+        try:
+            window.ai_bridge = AnalysisBridge(window)
+        except ValueError as exc:
+            parser.exit(1, f'AI 接口启动失败：{exc}\n')
     window.show()
-    if "--smoke-test" in sys.argv:
+    if args.smoke_test:
         QTimer.singleShot(0, app.quit)
         return app.exec()
+    if args.open:
+        QTimer.singleShot(0, lambda: window.analysis.append_files(args.open))
     # Let the interpreter service SIGINT even while the native Qt loop is idle.
     interrupted = False
 

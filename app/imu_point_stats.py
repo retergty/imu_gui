@@ -42,7 +42,7 @@ class WaveformSummary:
         self.groups = defaultdict(Moments)
         self.speeds = {}
 
-    def add_sample(self, point, source, values):
+    def add_sample(self, point, source, values, timestamp=None):
         if not all(map(math.isfinite, values)):
             raise ValueError('三轴数据中有 NaN 或无穷大')
         self.groups[point, source].add(values)
@@ -62,16 +62,21 @@ class WaveformSummary:
 
 def summarize(path):
     summary = WaveformSummary()
+    collect_csv(path, summary)
+    return summary.result()
+
+
+def collect_csv(path, summary):
     with path.open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.reader(stream, strict=True)
         columns = {name: i for i, name in enumerate(next(reader, ()))}
-        missing = {'point', 'source', *AXES, *RPM_FIELDS}.difference(columns)
+        missing = {'point', 'source', *AXES}.difference(columns)
         if missing:
             raise ValueError('CSV 缺少列：' + ', '.join(sorted(missing)))
         source_point = itemgetter(columns['source'], columns['point'])
         axes = itemgetter(*(columns[k] for k in AXES))
-        rpm = itemgetter(*(columns[k] for k in RPM_FIELDS[:3]))
-        count_column = columns['rpm_count']
+        rpm = itemgetter(*(columns[k] for k in RPM_FIELDS[:3])) if set(RPM_FIELDS) <= columns.keys() else None
+        time_column = columns.get('timestamp_sample_us')
         for row in reader:
             if not row:
                 continue
@@ -79,15 +84,17 @@ def summarize(path):
                 source, point_text = source_point(row)
                 point = int(point_text)
                 if source in MOTORS:
-                    n = int(row[count_column])
+                    if rpm is None:
+                        raise ValueError('转速记录缺少 RPM 列')
+                    n = int(row[columns['rpm_count']])
                     summary.add_speed(point, source, n, tuple(map(float, rpm(row))) if n > 0 else ())
                 elif source in ('accel', 'gyro'):
-                    summary.add_sample(point, source, tuple(map(float, axes(row))))
+                    timestamp = row[time_column] if time_column is not None and time_column < len(row) else None
+                    summary.add_sample(point, source, tuple(map(float, axes(row))), timestamp)
                 else:
                     raise ValueError(f'未知 source: {source!r}')
             except (IndexError, ValueError) as exc:
                 raise ValueError(f'CSV 第 {reader.line_num} 行：{exc}') from exc
-    return summary.result()
 
 
 def write_summary(path, groups, metrics_by_point):
